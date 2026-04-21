@@ -1,0 +1,40 @@
+# =============================================================================
+# Real-Time Anomaly Engine — .gitignore
+# =============================================================================
+
+# Secrets — never commit
+.env
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+htmlcov/
+.coverage
+
+# ML artifacts — track in DVC or object storage, not git
+consumer/src/models/*.pkl
+consumer/src/models/*.joblib
+
+# Docker
+*.log
+
+# macOS
+.DS_Store
+.AppleDouble
+
+# IDEs
+.idea/
+.vscode/settings.json
+*.swp

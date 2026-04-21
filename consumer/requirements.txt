@@ -1,0 +1,8 @@
+# Consumer / ML inference microservice dependencies
+
+confluent-kafka==2.3.0
+pydantic==2.7.1
+pydantic-settings==2.3.0
+scikit-learn==1.4.2
+numpy==1.26.4
+pandas==2.2.2

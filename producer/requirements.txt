@@ -1,0 +1,7 @@
+# Producer microservice dependencies
+# Pinned to exact versions for reproducible builds.
+# confluent-kafka ships pre-compiled wheels (librdkafka bundled) — no apt deps needed.
+
+confluent-kafka==2.3.0
+pydantic==2.7.1
+pydantic-settings==2.3.0

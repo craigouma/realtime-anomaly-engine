@@ -1,0 +1,150 @@
+# ---------------------------------------------------------------------------
+# Real-Time Anomaly Engine — Full Stack
+#
+# Start everything:   docker compose up --build -d
+# Tear down + wipe:   docker compose down -v
+#
+# Service dependency chain:
+#   kafka (healthy) → producer, consumer, dashboard, kafka-ui
+#   consumer must be running before dashboard shows data
+#
+# Listener note — all custom services use the INTERNAL listener (kafka:9092).
+# The EXTERNAL listener (localhost:9094) is reserved for host-machine scripts.
+# ---------------------------------------------------------------------------
+
+services:
+
+  # --------------------------------------------------------------------------
+  # Apache Kafka — KRaft mode, single node
+  # --------------------------------------------------------------------------
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    platform: linux/amd64
+    container_name: anomaly-kafka
+    restart: unless-stopped
+    ports:
+      - "9094:9094"    # EXTERNAL — host machine / local scripts only
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qg"
+      KAFKA_LISTENERS: "INTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:9094"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka:9092,EXTERNAL://localhost:9094"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "INTERNAL"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: "${KAFKA_NUM_PARTITIONS:-3}"
+      KAFKA_DEFAULT_REPLICATION_FACTOR: "1"
+      KAFKA_MIN_INSYNC_REPLICAS: "1"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_LOG_RETENTION_HOURS: "1"
+      KAFKA_LOG_SEGMENT_BYTES: "104857600"
+      KAFKA_LOG_RETENTION_BYTES: "536870912"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "kafka-topics --bootstrap-server localhost:9092 --list > /dev/null 2>&1"
+      interval: 15s
+      timeout: 10s
+      retries: 8
+      start_period: 45s
+
+  # --------------------------------------------------------------------------
+  # Kafka UI — http://localhost:8080
+  # --------------------------------------------------------------------------
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    platform: linux/amd64
+    container_name: anomaly-kafka-ui
+    restart: unless-stopped
+    ports:
+      - "${KAFKA_UI_PORT:-8080}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: "local-anomaly-engine"
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: "kafka:9092"
+      DYNAMIC_CONFIG_ENABLED: "true"
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  # --------------------------------------------------------------------------
+  # Producer — synthetic financial transaction generator
+  # --------------------------------------------------------------------------
+  producer:
+    build:
+      context: .
+      dockerfile: producer/Dockerfile
+    container_name: anomaly-producer
+    restart: unless-stopped
+    environment:
+      # INTERNAL listener — no override needed, matches the default in config.py
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+      PRODUCER_EVENTS_PER_SECOND: "${PRODUCER_EVENTS_PER_SECOND:-100}"
+      PRODUCER_ANOMALY_RATE: "${PRODUCER_ANOMALY_RATE:-0.05}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  # --------------------------------------------------------------------------
+  # Consumer — IsolationForest ML inference engine
+  # --------------------------------------------------------------------------
+  consumer:
+    build:
+      context: .
+      dockerfile: consumer/Dockerfile
+    container_name: anomaly-consumer
+    restart: unless-stopped
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+      KAFKA_TOPIC: "financial-transactions"
+      KAFKA_TOPIC_ANOMALIES: "anomalies"
+      KAFKA_TOPIC_SCORED: "scored-transactions"
+      KAFKA_CONSUMER_GROUP: "${KAFKA_CONSUMER_GROUP:-anomaly-detector-group}"
+      MODEL_WARMUP_SAMPLES: "${MODEL_WARMUP_SAMPLES:-500}"
+      MODEL_N_ESTIMATORS: "${MODEL_N_ESTIMATORS:-100}"
+      MODEL_CONTAMINATION: "${MODEL_CONTAMINATION:-0.05}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  # --------------------------------------------------------------------------
+  # Dashboard — Plotly Dash real-time UI — http://localhost:8050
+  # --------------------------------------------------------------------------
+  dashboard:
+    build:
+      context: .
+      dockerfile: dashboard/Dockerfile
+    container_name: anomaly-dashboard
+    restart: unless-stopped
+    ports:
+      - "${DASHBOARD_PORT:-8050}:8050"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+      KAFKA_TOPIC_SCORED: "scored-transactions"
+      KAFKA_CONSUMER_GROUP: "dashboard-consumer-group"
+      DASHBOARD_PORT: "8050"
+      DASHBOARD_DEQUE_MAXLEN: "${DASHBOARD_DEQUE_MAXLEN:-1000}"
+      DASHBOARD_REFRESH_INTERVAL_MS: "${DASHBOARD_REFRESH_INTERVAL_MS:-1000}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+networks:
+  default:
+    name: anomaly-net
+    driver: bridge
+
+volumes:
+  kafka_data:
+    driver: local
